@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#07050B" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Sabri Player" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="manifest" href="manifest.json" />
+  <title>Sabri Player</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="login-view" class="screen center hidden">
+    <div class="login-card glass">
+      <img src="icon-192.png" alt="Sabri Player" class="login-logo" />
+      <h1>Sabri Player</h1>
+      <p class="muted">Iniciá sesión para cargar tus addons y TV en vivo.</p>
+      <form id="login-form">
+        <input id="login-email" type="email" placeholder="Email" autocomplete="email" required />
+        <input id="login-pass" type="password" placeholder="Contraseña" autocomplete="current-password" required />
+        <button type="submit" class="btn primary full" id="login-btn">Entrar</button>
+      </form>
+      <p id="login-error" class="error-text hidden"></p>
+      <p id="login-hint" class="tiny muted"></p>
+    </div>
+  </div>
+
+  <div id="app-view" class="hidden">
+    <header class="topbar glass">
+      <div class="brand">
+        <img src="icon-192.png" alt="" class="brand-icon" />
+        <span>Sabri Player</span>
+      </div>
+      <span id="status-pill" class="pill tiny">Listo</span>
+    </header>
+
+    <main id="main-content">
+      <!-- INICIO -->
+      <section id="tab-home" class="tab-panel">
+        <div id="hero-card" class="hero hidden">
+          <img id="hero-img" src="" alt="" />
+          <div class="hero-grad">
+            <h2 id="hero-title"></h2>
+            <p id="hero-meta" class="muted tiny"></p>
+            <div class="hero-actions">
+              <button id="hero-open" class="btn primary">Ver fuentes</button>
+              <button id="hero-live" class="btn ghost">TV en vivo</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-head">
+          <h3>Tendencias · Películas</h3>
+        </div>
+        <div id="home-movies" class="row-scroll"></div>
+
+        <div class="section-head">
+          <h3>Tendencias · Series</h3>
+        </div>
+        <div id="home-series" class="row-scroll"></div>
+
+        <div id="home-empty" class="card glass hidden">
+          <p>No hay clave TMDB configurada en Supabase todavía.</p>
+          <p class="muted tiny">Igual podés entrar a <strong>En vivo</strong> para ver canales de Nuvia.</p>
+        </div>
+      </section>
+
+      <!-- BUSCAR -->
+      <section id="tab-search" class="tab-panel hidden">
+        <div class="search-box">
+          <input id="search-input" type="search" placeholder="Buscar película o serie..." />
+          <button id="search-btn" class="btn primary">Buscar</button>
+        </div>
+        <div id="search-results" class="poster-grid"></div>
+        <p id="search-status" class="muted tiny center-text"></p>
+      </section>
+
+      <!-- EN VIVO -->
+      <section id="tab-live" class="tab-panel hidden">
+        <div class="chip-row">
+          <button class="chip active" data-live-src="nuvia">Nuvia</button>
+          <button class="chip" data-live-src="guia">Guía Nuvia</button>
+          <button class="chip" data-live-src="xtream">Xtream</button>
+        </div>
+        <div id="nuvia-genres" class="chip-row scroll-x"></div>
+        <p id="live-status" class="muted tiny"></p>
+        <div id="live-list" class="list-stack"></div>
+      </section>
+
+      <!-- CUENTA -->
+      <section id="tab-account" class="tab-panel hidden">
+        <div class="card glass">
+          <h3>Tu sesión</h3>
+          <p id="acc-email" class="gold"></p>
+          <p id="acc-config-info" class="muted tiny"></p>
+          <div class="btn-row">
+            <button id="acc-reload" class="btn ghost">Recargar config</button>
+            <button id="acc-logout" class="btn danger">Cerrar sesión</button>
+          </div>
+        </div>
+        <div class="card glass">
+          <h3>Addons activos</h3>
+          <div id="acc-addons" class="list-stack tiny"></div>
+        </div>
+        <div class="card glass">
+          <h3>Tip para iPhone</h3>
+          <p class="muted tiny">Safari reproduce directo <strong>.m3u8 (HLS)</strong> y <strong>.mp4</strong>. Si un archivo es <strong>.mkv</strong>, usá el botón <strong>Abrir en VLC</strong> (VLC es gratis en App Store).</p>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav glass">
+      <button class="nav-btn active" data-tab="home">Inicio</button>
+      <button class="nav-btn" data-tab="search">Buscar</button>
+      <button class="nav-btn" data-tab="live">En vivo</button>
+      <button class="nav-btn" data-tab="account">Cuenta</button>
+    </nav>
+  </div>
+
+  <!-- MODAL DETALLE / FUENTES -->
+  <div id="detail-modal" class="modal hidden">
+    <div class="modal-sheet glass">
+      <div class="modal-head">
+        <h3 id="detail-title"></h3>
+        <button id="detail-close" class="btn ghost small">Cerrar</button>
+      </div>
+      <p id="detail-meta" class="muted tiny"></p>
+      <p id="detail-overview" class="tiny overview"></p>
+      <div id="detail-series-controls" class="series-controls hidden">
+        <select id="season-select"></select>
+        <select id="episode-select"></select>
+        <button id="episode-load-btn" class="btn primary small">Buscar fuentes</button>
+      </div>
+      <p id="detail-status" class="gold tiny"></p>
+      <div id="detail-sources" class="list-stack"></div>
+    </div>
+  </div>
+
+  <!-- MODAL REPRODUCTOR -->
+  <div id="player-modal" class="modal hidden">
+    <div class="modal-sheet glass player-sheet">
+      <div class="modal-head">
+        <h3 id="player-title" class="truncate"></h3>
+        <button id="player-close" class="btn ghost small">Cerrar</button>
+      </div>
+      <video id="video-el" controls playsinline webkit-playsinline></video>
+      <p id="player-note" class="muted tiny"></p>
+      <div class="btn-row">
+        <a id="player-vlc" class="btn primary small" href="#">Abrir en VLC</a>
+        <button id="player-copy" class="btn ghost small">Copiar link</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
