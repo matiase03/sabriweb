@@ -1,0 +1,119 @@
+name: Sync Sabri Web Config
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Update public config.js & push secrets to Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          API_TORRENTIO: ${{ secrets.API_TORRENTIO }}
+          API_LBRID: ${{ secrets.API_LBRID }}
+          API_LATINOBOX: ${{ secrets.API_LATINOBOX }}
+          ADDONS_LIST: ${{ secrets.ADDONS_LIST }}
+          XTREAM_LIST: ${{ secrets.XTREAM_LIST }}
+        run: |
+          python3 - << 'EOF'
+          import json, os, urllib.request
+
+          def env(k):
+              return (os.environ.get(k) or "").strip()
+
+          sb_url = env("SUPABASE_URL").rstrip("/")
+          anon_key = env("SUPABASE_ANON_KEY")
+          service_key = env("SUPABASE_SERVICE_ROLE_KEY")
+          if not sb_url or not anon_key or not service_key:
+              raise SystemExit("Faltan SUPABASE_URL, SUPABASE_ANON_KEY o SUPABASE_SERVICE_ROLE_KEY")
+
+          # 1. Generar config.js publico (SOLO URL y anon key)
+          with open("config.js", "w", encoding="utf-8") as f:
+              f.write(
+                  "window.SABRI_CONFIG = {\n"
+                  f"  SUPABASE_URL: {json.dumps(sb_url)},\n"
+                  f"  SUPABASE_ANON_KEY: {json.dumps(anon_key)}\n"
+                  "};\n"
+              )
+
+          # 2. Armar addons
+          addons = []
+          def add_addon(name, url):
+              u = (url or "").strip()
+              if not u:
+                  return
+              if not any(a["manifestUrl"] == u for a in addons):
+                  addons.append({"name": name.strip() or "Addon", "manifestUrl": u})
+
+          add_addon("Latinobrid", env("API_LBRID"))
+          add_addon("LatinoBox", env("API_LATINOBOX"))
+          add_addon("Torrentio", env("API_TORRENTIO"))
+          for i, line in enumerate(env("ADDONS_LIST").splitlines(), 1):
+              line = line.strip()
+              if not line:
+                  continue
+              if "|" in line:
+                  nm, u = line.split("|", 1)
+                  add_addon(nm, u)
+              else:
+                  add_addon(f"Addon {i}", line)
+          add_addon("Nuvia", "https://nuvia.jns.lol/stremio/manifest.json")
+
+          # 3. Armar Xtream opcional
+          xtream = []
+          for line in env("XTREAM_LIST").splitlines():
+              line = line.strip()
+              if not line or "|" not in line:
+                  continue
+              parts = [p.strip() for p in line.split("|")]
+              if len(parts) >= 2:
+                  xtream.append({
+                      "label": parts[0] or parts[1],
+                      "server": parts[1],
+                      "user": parts[2] if len(parts) >= 3 else ""
+                  })
+
+          payload = {
+              "id": "main",
+              "data": {
+                  "tmdb_api_key": env("TMDB_API_KEY"),
+                  "addons": addons,
+                  "xtream_servers": xtream,
+              },
+          }
+
+          req = urllib.request.Request(
+              f"{sb_url}/rest/v1/app_config?on_conflict=id",
+              data=json.dumps(payload).encode("utf-8"),
+              method="POST",
+              headers={
+                  "apikey": service_key,
+                  "Authorization": f"Bearer {service_key}",
+                  "Content-Type": "application/json",
+                  "Prefer": "resolution=merge-duplicates",
+              },
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              print("Supabase sync OK:", resp.status, f"({len(addons)} addons, {len(xtream)} xtream)")
+          EOF
+
+      - name: Commit updated config.js
+        run: |
+          if ! git diff --quiet config.js; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add config.js
+            git commit -m "chore: update public supabase config.js"
+            git push
+          fi
