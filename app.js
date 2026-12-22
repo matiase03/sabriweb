@@ -27,6 +27,42 @@
     $("status-pill").textContent = txt;
   }
 
+  async function fetchJsonWithProxy(url) {
+    try {
+      const direct = await fetch(url);
+      if (direct.ok) return await direct.json();
+      if (direct.status !== 403 && direct.status !== 429 && direct.status !== 0) {
+        const err = new Error("HTTP " + direct.status);
+        err.status = direct.status;
+        throw err;
+      }
+    } catch (directErr) {
+      const cfg = window.SABRI_CONFIG || {};
+      if (!cfg.SUPABASE_URL || !sb) throw directErr;
+      let token = cfg.SUPABASE_ANON_KEY || "";
+      try {
+        const { data } = await sb.auth.getSession();
+        if (data && data.session && data.session.access_token) {
+          token = data.session.access_token;
+        }
+      } catch {}
+      const base = cfg.SUPABASE_URL.replace(/\/$/, "");
+      const proxyUrl = `${base}/functions/v1/cors-proxy?url=${encodeURIComponent(url)}`;
+      const res = await fetch(proxyUrl, {
+        headers: {
+          "apikey": cfg.SUPABASE_ANON_KEY || "",
+          "Authorization": token ? `Bearer ${token}` : ""
+        }
+      });
+      if (!res.ok) {
+        const err = new Error(res.status === 404 ? "PROXY_NOT_DEPLOYED" : "PROXY_HTTP_" + res.status);
+        err.status = res.status;
+        throw err;
+      }
+      return await res.json();
+    }
+  }
+
   function hasSupabaseConfig() {
     const c = window.SABRI_CONFIG || {};
     return Boolean(c.SUPABASE_URL && c.SUPABASE_ANON_KEY);
@@ -275,12 +311,7 @@
         try {
           const raw = a.manifestUrl.trim();
           const base = raw.split("?")[0].replace(/\/manifest\.json$/i, "").replace(/\/$/, "");
-          const res = await fetch(`${base}/stream/${type}/${encodeURIComponent(stremioId)}.json`);
-          if (!res.ok) {
-            diag.push(`${label}: HTTP ${res.status}`);
-            return [];
-          }
-          const json = await res.json();
+          const json = await fetchJsonWithProxy(`${base}/stream/${type}/${encodeURIComponent(stremioId)}.json`);
           const list = (json.streams || [])
             .filter((s) => s.url && /^https?:\/\//i.test(s.url))
             .map((s) => ({
@@ -291,8 +322,9 @@
             }));
           diag.push(`${label}: ${list.length}`);
           return list;
-        } catch {
-          diag.push(`${label}: bloqueado/CORS`);
+        } catch (err) {
+          const reason = err && err.message === "PROXY_NOT_DEPLOYED" ? "falta cors-proxy" : (err && err.status ? "HTTP " + err.status : "bloqueado/CORS");
+          diag.push(`${label}: ${reason}`);
           return [];
         }
       })
@@ -404,7 +436,7 @@
         ? `${NUVIA_BASE}/catalog/tv/canales.json`
         : `${NUVIA_BASE}/catalog/tv/canales/genre=${encodeURIComponent(nuviaGenre)}.json`;
     try {
-      const json = await fetch(url).then((r) => r.json());
+      const json = await fetchJsonWithProxy(url);
       const metas = json.metas || [];
       $("live-status").textContent = `${metas.length} canales (${nuviaGenre})`;
       metas.forEach((m) => {
@@ -417,7 +449,9 @@
         $("live-list").appendChild(row);
       });
     } catch (e) {
-      $("live-status").textContent = "No se pudo cargar Nuvia desde el navegador (" + (e && e.message ? e.message : "CORS/red") + "). En Android nativo sí carga directo.";
+      $("live-status").textContent = (e && e.message === "PROXY_NOT_DEPLOYED")
+        ? "Para cargar Nuvia en el navegador falta activar la función cors-proxy en Supabase (son 2 minutos)."
+        : "No se pudo cargar Nuvia desde el navegador (" + (e && e.message ? e.message : "CORS/red") + ").";
     }
   }
 
@@ -425,7 +459,7 @@
     $("live-status").textContent = "Cargando guía de Nuvia...";
     $("live-list").innerHTML = "";
     try {
-      const json = await fetch(`${NUVIA_BASE}/catalog/tv/guia.json`).then((r) => r.json());
+      const json = await fetchJsonWithProxy(`${NUVIA_BASE}/catalog/tv/guia.json`);
       const arr = json.metas || json.programs || json.items || json.channels || json.data || [];
       if (!arr.length) {
         $("live-status").textContent = "Guía sin items hoy (keys: " + Object.keys(json).join(", ") + ")";
@@ -450,7 +484,7 @@
   async function playNuviaChannel(id, name) {
     $("live-status").textContent = `Abriendo ${name}...`;
     try {
-      const json = await fetch(`${NUVIA_BASE}/stream/tv/${encodeURIComponent(id)}.json`).then((r) => r.json());
+      const json = await fetchJsonWithProxy(`${NUVIA_BASE}/stream/tv/${encodeURIComponent(id)}.json`);
       const st = (json.streams || []).find((s) => s.url && /^https?:\/\//i.test(s.url));
       if (!st) {
         $("live-status").textContent = "Este canal no devolvió stream activo.";
@@ -463,16 +497,22 @@
     }
   }
 
-  function buildVlcHref(url) {
+  function buildVlcHref(url, isPlaylist = false) {
+    const clean = String(url || "").trim().replace(/^vlc:\/\//i, "");
     const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
     const isAndroid = /Android/i.test(navigator.userAgent);
-    const scheme = /^https:/i.test(url) ? "https" : "http";
-    const bareUrl = url.replace(/^https?:\/\//i, "");
-    return isIOS
-      ? `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(url)}`
-      : isAndroid
-        ? `intent://${bareUrl}#Intent;scheme=${scheme};type=video/*;package=org.videolan.vlc;end`
-        : `vlc://${bareUrl}`;
+    const schemeMatch = clean.match(/^(https?):\/\//i);
+    const scheme = schemeMatch ? schemeMatch[1].toLowerCase() : "https";
+    const bareUrl = clean.replace(/^(https?:\/\/)+/i, "");
+    const normalized = `${scheme}://${bareUrl}`;
+    if (isIOS) {
+      return `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(normalized)}`;
+    }
+    if (isAndroid) {
+      const mime = isPlaylist ? "audio/x-mpegurl" : "video/*";
+      return `intent://${bareUrl}#Intent;scheme=${scheme};type=${mime};package=org.videolan.vlc;end`;
+    }
+    return `vlc://${normalized}`;
   }
 
   function renderXtreamInfo() {
@@ -496,7 +536,20 @@
       const row = document.createElement("div");
       row.className = "list-item";
       row.innerHTML = `<div class="info"><div class="title">${esc(srv.label || host)}</div><div class="desc truncate">${esc(host)}${user ? " · " + esc(user) : ""}</div></div>` +
-        (isM3u ? `<a class="btn primary small" href="${esc(buildVlcHref(rawUrl))}">Abrir M3U</a>` : "");
+        (isM3u ? `<div style="display:flex;gap:6px;flex-shrink:0"><a class="btn primary small" href="${esc(buildVlcHref(rawUrl, true))}">Abrir M3U</a><button class="btn secondary small" data-copy-m3u="1">Copiar</button></div>` : "");
+      if (isM3u) {
+        const copyBtn = row.querySelector("[data-copy-m3u]");
+        if (copyBtn) {
+          copyBtn.addEventListener("click", async () => {
+            try {
+              await navigator.clipboard.writeText(rawUrl);
+              $("live-status").textContent = "Link M3U copiado. En VLC: Más → Nuevo flujo → Pegar.";
+            } catch {
+              $("live-status").textContent = "No se pudo copiar automáticamente desde este navegador.";
+            }
+          });
+        }
+      }
       $("live-list").appendChild(row);
     });
   }
@@ -505,15 +558,8 @@
     currentStreamUrl = url;
     $("player-modal").classList.remove("hidden");
     $("player-title").textContent = title;
-    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-    const isAndroid = /Android/i.test(navigator.userAgent);
-    const scheme = /^https:/i.test(url) ? "https" : "http";
-    const bareUrl = url.replace(/^https?:\/\//i, "");
-    $("player-vlc").href = isIOS
-      ? `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(url)}`
-      : isAndroid
-        ? `intent://${bareUrl}#Intent;scheme=${scheme};type=video/*;package=org.videolan.vlc;end`
-        : `vlc://${bareUrl}`;
+    const isM3uLink = url.toLowerCase().includes(".m3u8") || url.toLowerCase().includes("get.php");
+    $("player-vlc").href = buildVlcHref(url, isM3uLink);
     $("player-note").textContent = isMkv
       ? "Archivo MKV: si Safari no da audio/imagen, tocá Abrir en VLC."
       : "Si no carga en Safari, tocá Abrir en VLC.";
