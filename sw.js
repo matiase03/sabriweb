@@ -1,4 +1,4 @@
-const CACHE = "sabri-web-v5";
+const CACHE = "sabri-web-v6";
 const ASSETS = ["./", "./index.html", "./styles.css", "./app.js", "./config.js", "./manifest.json", "./icon-192.png"];
 
 self.addEventListener("install", (e) => {

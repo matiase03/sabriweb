@@ -10,6 +10,8 @@
   };
   let hlsInstance = null;
   let activeDetail = null;
+  let activeSeriesCtx = null;
+  let isLoadingNextEp = false;
   let currentStreamUrl = "";
 
   const $ = (id) => document.getElementById(id);
@@ -123,6 +125,12 @@
 
     $("detail-close").addEventListener("click", () => $("detail-modal").classList.add("hidden"));
     $("player-close").addEventListener("click", closePlayer);
+    $("player-next").addEventListener("click", () => playNextEpisode(false));
+    $("video-el").addEventListener("ended", () => {
+      if (activeSeriesCtx && getNextEpisodeInfo(activeSeriesCtx)) {
+        playNextEpisode(true);
+      }
+    });
     $("player-copy").addEventListener("click", async () => {
       if (!currentStreamUrl) return;
       try {
@@ -349,13 +357,19 @@
         renderSources(streams, item.title);
       } else {
         const info = await fetch(`https://api.themoviedb.org/3/tv/${item.id}?language=es-AR&api_key=${k}`).then((r) => r.json());
-        const seasons = (info.seasons || []).filter((s) => s.season_number >= 1);
+        const seasons = (info.seasons || [])
+          .filter((s) => s.season_number >= 1)
+          .sort((a, b) => a.season_number - b.season_number)
+          .map((s) => ({
+            season_number: Number(s.season_number),
+            episode_count: Math.max(1, Number(s.episode_count) || 1)
+          }));
         const sSel = $("season-select");
         const eSel = $("episode-select");
         sSel.innerHTML = seasons.map((s) => `<option value="${s.season_number}">Temp. ${s.season_number}</option>`).join("");
         const fillEps = (sNum) => {
           const found = seasons.find((s) => s.season_number === Number(sNum));
-          const count = Math.max(1, (found && found.episode_count) || 1);
+          const count = (found && found.episode_count) || 1;
           eSel.innerHTML = Array.from({ length: count }, (_, i) => `<option value="${i + 1}">Ep. ${i + 1}</option>`).join("");
         };
         fillEps(seasons[0] ? seasons[0].season_number : 1);
@@ -363,11 +377,18 @@
         $("detail-series-controls").classList.remove("hidden");
         $("detail-status").textContent = "Elegí temporada y episodio.";
         $("episode-load-btn").onclick = async () => {
-          const sn = sSel.value;
-          const en = eSel.value;
+          const sn = Number(sSel.value);
+          const en = Number(eSel.value);
           $("detail-status").textContent = `Buscando T${sn}E${en}...`;
           const streams = await fetchAddonStreams("series", `${imdb}:${sn}:${en}`);
-          renderSources(streams, `${item.title} - T${sn}E${en}`);
+          const seriesCtx = {
+            imdb,
+            title: item.title,
+            seasons,
+            seasonNumber: sn,
+            episodeNumber: en
+          };
+          renderSources(streams, `${item.title} - T${sn}E${en}`, seriesCtx);
         };
       }
     } catch {
@@ -375,7 +396,7 @@
     }
   }
 
-  function renderSources(streams, title) {
+  function renderSources(streams, title, seriesCtx = null) {
     const box = $("detail-sources");
     box.innerHTML = "";
     if (!streams.length) {
@@ -388,9 +409,72 @@
       const row = document.createElement("div");
       row.className = "list-item";
       row.innerHTML = `<div class="info"><div class="sub">${esc(s.addonName)}${isMkv ? " · MKV (recomendado VLC)" : ""}</div><div class="title">${esc(s.title || "Stream")}</div></div><button class="btn primary small">Play</button>`;
-      row.onclick = () => openPlayer(title, s.url, isMkv);
+      row.onclick = () => openPlayer(title, s.url, isMkv, seriesCtx);
       box.appendChild(row);
     });
+  }
+
+  function getNextEpisodeInfo(ctx) {
+    if (!ctx || !Array.isArray(ctx.seasons) || !ctx.seasons.length) return null;
+    const cur = ctx.seasons.find((s) => s.season_number === ctx.seasonNumber);
+    if (cur && ctx.episodeNumber < cur.episode_count) {
+      return { seasonNumber: ctx.seasonNumber, episodeNumber: ctx.episodeNumber + 1 };
+    }
+    const nextSeason = ctx.seasons.find((s) => s.season_number > ctx.seasonNumber);
+    if (nextSeason) {
+      return { seasonNumber: nextSeason.season_number, episodeNumber: 1 };
+    }
+    return null;
+  }
+
+  async function playNextEpisode(autoTriggered) {
+    if (isLoadingNextEp || !activeSeriesCtx) return;
+    const next = getNextEpisodeInfo(activeSeriesCtx);
+    if (!next) {
+      $("player-note").textContent = "Llegaste al último episodio disponible.";
+      $("player-next").classList.add("hidden");
+      return;
+    }
+    isLoadingNextEp = true;
+    const nextBtn = $("player-next");
+    nextBtn.disabled = true;
+    const tag = `T${next.seasonNumber}E${next.episodeNumber}`;
+    $("player-note").textContent = autoTriggered
+      ? `Episodio terminado. Cargando ${tag}...`
+      : `Buscando fuentes para ${tag}...`;
+
+    try {
+      const stremioId = `${activeSeriesCtx.imdb}:${next.seasonNumber}:${next.episodeNumber}`;
+      const streams = await fetchAddonStreams("series", stremioId);
+      if (!streams.length) {
+        $("player-note").textContent = `No se encontraron fuentes para ${tag}.`;
+        return;
+      }
+      const nextCtx = {
+        ...activeSeriesCtx,
+        seasonNumber: next.seasonNumber,
+        episodeNumber: next.episodeNumber
+      };
+      const best = streams[0];
+      const isMkv = best.url.toLowerCase().includes(".mkv");
+      // Sincroniza selectores en el modal de detalle
+      const sSel = $("season-select");
+      const eSel = $("episode-select");
+      if (sSel && eSel) {
+        sSel.value = String(next.seasonNumber);
+        const found = nextCtx.seasons.find((s) => s.season_number === next.seasonNumber);
+        const count = (found && found.episode_count) || 1;
+        eSel.innerHTML = Array.from({ length: count }, (_, i) => `<option value="${i + 1}">Ep. ${i + 1}</option>`).join("");
+        eSel.value = String(next.episodeNumber);
+      }
+      renderSources(streams, `${nextCtx.title} - ${tag}`, nextCtx);
+      openPlayer(`${nextCtx.title} - ${tag}`, best.url, isMkv, nextCtx);
+    } catch {
+      $("player-note").textContent = `Error al buscar ${tag}.`;
+    } finally {
+      isLoadingNextEp = false;
+      nextBtn.disabled = false;
+    }
   }
 
   function buildVlcHref(url) {
@@ -410,14 +494,25 @@
     return `vlc://${normalized}`;
   }
 
-  function openPlayer(title, url, isMkv) {
+  function openPlayer(title, url, isMkv, seriesCtx = null) {
+    activeSeriesCtx = seriesCtx;
     currentStreamUrl = url;
     $("player-modal").classList.remove("hidden");
     $("player-title").textContent = title;
     $("player-vlc").href = buildVlcHref(url);
+    const nextBtn = $("player-next");
+    const nextEp = seriesCtx ? getNextEpisodeInfo(seriesCtx) : null;
+    if (nextEp) {
+      nextBtn.textContent = `Siguiente (T${nextEp.seasonNumber}E${nextEp.episodeNumber})`;
+      nextBtn.classList.remove("hidden");
+    } else {
+      nextBtn.classList.add("hidden");
+    }
     $("player-note").textContent = isMkv
       ? "Archivo MKV: si Safari no da audio/imagen, tocá Abrir en VLC."
-      : "Si no carga en Safari, tocá Abrir en VLC.";
+      : nextEp
+        ? `Auto-avance activo a T${nextEp.seasonNumber}E${nextEp.episodeNumber} si mirás acá.`
+        : "Si no carga en Safari, tocá Abrir en VLC.";
     const video = $("video-el");
     if (hlsInstance) {
       hlsInstance.destroy();
