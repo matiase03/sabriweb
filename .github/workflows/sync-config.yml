@@ -27,7 +27,7 @@ jobs:
           XTREAM_LIST: ${{ secrets.XTREAM_LIST }}
         run: |
           python3 - << 'EOF'
-          import json, os, urllib.request
+          import json, os, urllib.error, urllib.request
 
           def env(k):
               return (os.environ.get(k) or "").strip()
@@ -38,7 +38,6 @@ jobs:
           if not sb_url or not anon_key or not service_key:
               raise SystemExit("Faltan SUPABASE_URL, SUPABASE_ANON_KEY o SUPABASE_SERVICE_ROLE_KEY")
 
-          # 1. Generar config.js publico (SOLO URL y anon key)
           with open("config.js", "w", encoding="utf-8") as f:
               f.write(
                   "window.SABRI_CONFIG = {\n"
@@ -47,7 +46,6 @@ jobs:
                   "};\n"
               )
 
-          # 2. Armar addons
           addons = []
           def add_addon(name, url):
               u = (url or "").strip()
@@ -70,7 +68,6 @@ jobs:
                   add_addon(f"Addon {i}", line)
           add_addon("Nuvia", "https://nuvia.jns.lol/stremio/manifest.json")
 
-          # 3. Armar Xtream opcional
           xtream = []
           for line in env("XTREAM_LIST").splitlines():
               line = line.strip()
@@ -93,19 +90,27 @@ jobs:
               },
           }
 
+          headers = {
+              "apikey": service_key,
+              "Content-Type": "application/json",
+              "Prefer": "resolution=merge-duplicates",
+              "User-Agent": "sabri-player-sync/1.0",
+          }
+          if service_key.startswith("eyJ"):
+              headers["Authorization"] = f"Bearer {service_key}"
+
           req = urllib.request.Request(
               f"{sb_url}/rest/v1/app_config?on_conflict=id",
               data=json.dumps(payload).encode("utf-8"),
               method="POST",
-              headers={
-                  "apikey": service_key,
-                  "Authorization": f"Bearer {service_key}",
-                  "Content-Type": "application/json",
-                  "Prefer": "resolution=merge-duplicates",
-              },
+              headers=headers,
           )
-          with urllib.request.urlopen(req, timeout=20) as resp:
-              print("Supabase sync OK:", resp.status, f"({len(addons)} addons, {len(xtream)} xtream)")
+          try:
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  print("Supabase sync OK:", resp.status, f"({len(addons)} addons, {len(xtream)} xtream)")
+          except urllib.error.HTTPError as e:
+              print("Supabase error body:", e.read().decode("utf-8", errors="replace"))
+              raise
           EOF
 
       - name: Commit updated config.js
