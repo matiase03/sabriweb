@@ -1,10 +1,4 @@
 (() => {
-  const NUVIA_BASE = "https://nuvia.jns.lol/stremio";
-  const NUVIA_GENRES = [
-    "Todos", "Destacados", "Nacionales", "Deportes", "Noticias", "Cine 24/7",
-    "24/7", "Películas", "Series", "Infantil", "Animación", "Anime & Gaming",
-    "Documentales", "Entretenimiento", "Novelas", "Música", "Retro", "España", "Zona Paranormal"
-  ];
   const LATINO_ADDONS = ["latinobrid", "addon latam", "latinobox"];
   const LATINO_FLAGS = ["🇲🇽", "🇦🇷", "🇨🇴", "🇨🇱", "🇵🇪", "🇻🇪", "🇺🇾"];
 
@@ -12,12 +6,9 @@
   let currentUser = null;
   let appConfig = {
     tmdb_api_key: "",
-    addons: [{ name: "Nuvia", manifestUrl: NUVIA_BASE + "/manifest.json" }],
-    xtream_servers: []
+    addons: []
   };
   let hlsInstance = null;
-  let liveSource = "nuvia";
-  let nuviaGenre = "Todos";
   let activeDetail = null;
   let currentStreamUrl = "";
 
@@ -76,7 +67,7 @@
 
     if (!hasSupabaseConfig()) {
       $("login-view").classList.remove("hidden");
-      $("login-hint").textContent = "Falta completar config.js con SUPABASE_URL y SUPABASE_ANON_KEY. Igual podés ver el código listo.";
+      $("login-hint").textContent = "Falta completar config.js con SUPABASE_URL y SUPABASE_ANON_KEY.";
       $("login-btn").disabled = true;
       return;
     }
@@ -115,19 +106,9 @@
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
 
-    $("hero-live").addEventListener("click", () => switchTab("live"));
     $("search-btn").addEventListener("click", doSearch);
     $("search-input").addEventListener("keydown", (e) => {
       if (e.key === "Enter") doSearch();
-    });
-
-    document.querySelectorAll("[data-live-src]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll("[data-live-src]").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        liveSource = btn.dataset.liveSrc;
-        renderLiveTab();
-      });
     });
 
     $("acc-reload").addEventListener("click", async () => {
@@ -159,7 +140,12 @@
     await loadCloudConfig();
     renderAccount();
     loadHome();
-    renderNuviaGenres();
+  }
+
+  function mediaAddons() {
+    return (appConfig.addons || []).filter(
+      (a) => a && a.manifestUrl && !a.manifestUrl.includes("nuvia.jns.lol")
+    );
   }
 
   async function loadCloudConfig() {
@@ -181,19 +167,17 @@
     const d = data.data;
     appConfig = {
       tmdb_api_key: d.tmdb_api_key || "",
-      addons: Array.isArray(d.addons) ? d.addons : [],
-      xtream_servers: Array.isArray(d.xtream_servers) ? d.xtream_servers : []
+      addons: Array.isArray(d.addons) ? d.addons : []
     };
     setStatus("Conectado");
     $("acc-config-info").textContent =
-      `Addons: ${appConfig.addons.length} · Xtream: ${appConfig.xtream_servers.length} · TMDB: ${appConfig.tmdb_api_key ? "OK" : "no cargado"}`;
+      `Addons: ${mediaAddons().length} · TMDB: ${appConfig.tmdb_api_key ? "OK" : "no cargado"}`;
   }
 
   function switchTab(tab) {
     document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
     $("tab-" + tab).classList.remove("hidden");
-    if (tab === "live") renderLiveTab();
     if (tab === "account") renderAccount();
   }
 
@@ -201,9 +185,14 @@
     $("acc-email").textContent = currentUser ? currentUser.email : "Sin sesión";
     const box = $("acc-addons");
     box.innerHTML = "";
-    const list = appConfig.addons.length
-      ? appConfig.addons
-      : [{ name: "Nuvia (integrado)", manifestUrl: NUVIA_BASE + "/manifest.json" }];
+    const list = mediaAddons();
+    if (!list.length) {
+      const el = document.createElement("div");
+      el.className = "list-item";
+      el.innerHTML = `<div class="info"><div class="desc">No hay addons de películas/series configurados.</div></div>`;
+      box.appendChild(el);
+      return;
+    }
     list.forEach((a) => {
       let host = "";
       try { host = new URL(a.manifestUrl || "").host; } catch {}
@@ -245,7 +234,7 @@
       }
       renderPosterList($("home-movies"), movies.slice(0, 14), "movie");
       renderPosterList($("home-series"), series.slice(0, 14), "tv");
-    } catch (err) {
+    } catch {
       setStatus("Error TMDB");
     }
   }
@@ -303,7 +292,7 @@
 
   let lastAddonDiag = "";
   async function fetchAddonStreams(type, stremioId) {
-    const addons = appConfig.addons.filter((a) => a.manifestUrl && !a.manifestUrl.includes("nuvia.jns.lol"));
+    const addons = mediaAddons();
     const diag = [];
     const results = await Promise.all(
       addons.map(async (a) => {
@@ -390,7 +379,7 @@
     const box = $("detail-sources");
     box.innerHTML = "";
     if (!streams.length) {
-      $("detail-status").textContent = "No encontramos streams HTTPS en tus addons.";
+      $("detail-status").textContent = "No encontramos streams HTTPS en tus addons." + (lastAddonDiag ? ` — ${lastAddonDiag}` : "");
       return;
     }
     $("detail-status").textContent = `${streams.length} fuentes (latino primero)` + (lastAddonDiag ? ` — ${lastAddonDiag}` : "");
@@ -404,100 +393,7 @@
     });
   }
 
-  function renderNuviaGenres() {
-    const row = $("nuvia-genres");
-    row.innerHTML = "";
-    NUVIA_GENRES.forEach((g) => {
-      const b = document.createElement("button");
-      b.className = "chip" + (g === nuviaGenre ? " active" : "");
-      b.textContent = g;
-      b.onclick = () => {
-        nuviaGenre = g;
-        renderNuviaGenres();
-        loadNuviaChannels();
-      };
-      row.appendChild(b);
-    });
-  }
-
-  async function renderLiveTab() {
-    $("nuvia-genres").classList.toggle("hidden", liveSource !== "nuvia");
-    if (liveSource === "nuvia") await loadNuviaChannels();
-    else if (liveSource === "guia") await loadNuviaGuide();
-    else renderXtreamInfo();
-  }
-
-  async function loadNuviaChannels() {
-    $("live-status").textContent = "Cargando canales de Nuvia...";
-    $("live-list").innerHTML = "";
-    const url = nuviaGenre === "Destacados"
-      ? `${NUVIA_BASE}/catalog/tv/destacados.json`
-      : nuviaGenre === "Todos"
-        ? `${NUVIA_BASE}/catalog/tv/canales.json`
-        : `${NUVIA_BASE}/catalog/tv/canales/genre=${encodeURIComponent(nuviaGenre)}.json`;
-    try {
-      const json = await fetchJsonWithProxy(url);
-      const metas = json.metas || [];
-      $("live-status").textContent = `${metas.length} canales (${nuviaGenre})`;
-      metas.forEach((m) => {
-        const logo = m.logo || m.poster || m.background || "";
-        const sub = (m.genres || m.genre || []).join(" · ") || "Nuvia TV en vivo";
-        const row = document.createElement("div");
-        row.className = "list-item";
-        row.innerHTML = `${logo ? `<img src="${esc(logo)}" alt="" loading="lazy" />` : ""}<div class="info"><div class="title">${esc(m.name)}</div><div class="sub">${esc(sub)}</div></div>`;
-        row.onclick = () => playNuviaChannel(m.id, m.name);
-        $("live-list").appendChild(row);
-      });
-    } catch (e) {
-      $("live-status").textContent = (e && e.message === "PROXY_NOT_DEPLOYED")
-        ? "Para cargar Nuvia en el navegador falta activar la función cors-proxy en Supabase (son 2 minutos)."
-        : "No se pudo cargar Nuvia desde el navegador (" + (e && e.message ? e.message : "CORS/red") + ").";
-    }
-  }
-
-  async function loadNuviaGuide() {
-    $("live-status").textContent = "Cargando guía de Nuvia...";
-    $("live-list").innerHTML = "";
-    try {
-      const json = await fetchJsonWithProxy(`${NUVIA_BASE}/catalog/tv/guia.json`);
-      const arr = json.metas || json.programs || json.items || json.channels || json.data || [];
-      if (!arr.length) {
-        $("live-status").textContent = "Guía sin items hoy (keys: " + Object.keys(json).join(", ") + ")";
-        return;
-      }
-      $("live-status").textContent = `${arr.length} entradas en la guía`;
-      arr.forEach((obj) => {
-        const id = obj.id || obj.channelId || "";
-        const name = obj.name || obj.channelName || "Canal";
-        const title = (obj.description || obj.title || "En vivo").split("\n")[0].slice(0, 90);
-        const row = document.createElement("div");
-        row.className = "list-item";
-        row.innerHTML = `<div class="info"><div class="sub">${esc(name)}</div><div class="title">${esc(title)}</div></div>`;
-        row.onclick = () => { if (id.startsWith("nuvia:tv:")) playNuviaChannel(id, name); };
-        $("live-list").appendChild(row);
-      });
-    } catch {
-      $("live-status").textContent = "No se pudo cargar la guía.";
-    }
-  }
-
-  async function playNuviaChannel(id, name) {
-    $("live-status").textContent = `Abriendo ${name}...`;
-    try {
-      const json = await fetchJsonWithProxy(`${NUVIA_BASE}/stream/tv/${encodeURIComponent(id)}.json`);
-      const st = (json.streams || []).find((s) => s.url && /^https?:\/\//i.test(s.url));
-      if (!st) {
-        $("live-status").textContent = "Este canal no devolvió stream activo.";
-        return;
-      }
-      $("live-status").textContent = "";
-      openPlayer(name, st.url, false);
-    } catch {
-      $("live-status").textContent = "Error al abrir canal.";
-    }
-  }
-
-  function buildVlcHref(url, isPlaylist = false) {
+  function buildVlcHref(url) {
     const clean = String(url || "").trim().replace(/^vlc:\/\//i, "");
     const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
     const isAndroid = /Android/i.test(navigator.userAgent);
@@ -509,57 +405,16 @@
       return `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(normalized)}`;
     }
     if (isAndroid) {
-      const mime = isPlaylist ? "audio/x-mpegurl" : "video/*";
-      return `intent://${bareUrl}#Intent;scheme=${scheme};type=${mime};package=org.videolan.vlc;end`;
+      return `intent://${bareUrl}#Intent;scheme=${scheme};type=video/*;package=org.videolan.vlc;end`;
     }
     return `vlc://${normalized}`;
-  }
-
-  function renderXtreamInfo() {
-    $("live-list").innerHTML = "";
-    const servers = appConfig.xtream_servers || [];
-    if (!servers.length) {
-      $("live-status").textContent = "No cargaste servidores Xtream en Supabase todavía.";
-      return;
-    }
-    $("live-status").textContent = "Por seguridad no se muestran contraseñas. Tocá Abrir M3U para cargar la lista en VLC.";
-    servers.forEach((srv) => {
-      const rawUrl = (srv.server || "").trim();
-      let host = rawUrl;
-      let user = (srv.user || "").trim();
-      try {
-        const u = new URL(rawUrl);
-        host = u.host;
-        if (!user) user = u.searchParams.get("username") || "";
-      } catch {}
-      const isM3u = rawUrl.includes("get.php") || rawUrl.toLowerCase().includes(".m3u");
-      const row = document.createElement("div");
-      row.className = "list-item";
-      row.innerHTML = `<div class="info"><div class="title">${esc(srv.label || host)}</div><div class="desc truncate">${esc(host)}${user ? " · " + esc(user) : ""}</div></div>` +
-        (isM3u ? `<div style="display:flex;gap:6px;flex-shrink:0"><a class="btn primary small" href="${esc(buildVlcHref(rawUrl, true))}">Abrir M3U</a><button class="btn secondary small" data-copy-m3u="1">Copiar</button></div>` : "");
-      if (isM3u) {
-        const copyBtn = row.querySelector("[data-copy-m3u]");
-        if (copyBtn) {
-          copyBtn.addEventListener("click", async () => {
-            try {
-              await navigator.clipboard.writeText(rawUrl);
-              $("live-status").textContent = "Link M3U copiado. En VLC: Más → Nuevo flujo → Pegar.";
-            } catch {
-              $("live-status").textContent = "No se pudo copiar automáticamente desde este navegador.";
-            }
-          });
-        }
-      }
-      $("live-list").appendChild(row);
-    });
   }
 
   function openPlayer(title, url, isMkv) {
     currentStreamUrl = url;
     $("player-modal").classList.remove("hidden");
     $("player-title").textContent = title;
-    const isM3uLink = url.toLowerCase().includes(".m3u8") || url.toLowerCase().includes("get.php");
-    $("player-vlc").href = buildVlcHref(url, isM3uLink);
+    $("player-vlc").href = buildVlcHref(url);
     $("player-note").textContent = isMkv
       ? "Archivo MKV: si Safari no da audio/imagen, tocá Abrir en VLC."
       : "Si no carga en Safari, tocá Abrir en VLC.";

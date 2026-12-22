@@ -17,7 +17,7 @@
     <div class="login-card glass">
       <img src="icon-192.png" alt="Sabri Player" class="login-logo" />
       <h1>Sabri Player</h1>
-      <p class="muted">Iniciá sesión para cargar tus addons y TV en vivo.</p>
+      <p class="muted">Iniciá sesión para ver películas y series.</p>
       <form id="login-form">
         <input id="login-email" type="email" placeholder="Email" autocomplete="email" required />
         <input id="login-pass" type="password" placeholder="Contraseña" autocomplete="current-password" required />
@@ -47,7 +47,6 @@
             <p id="hero-meta" class="muted tiny"></p>
             <div class="hero-actions">
               <button id="hero-open" class="btn primary">Ver fuentes</button>
-              <button id="hero-live" class="btn ghost">TV en vivo</button>
             </div>
           </div>
         </div>
@@ -64,7 +63,6 @@
 
         <div id="home-empty" class="card glass hidden">
           <p>No hay clave TMDB configurada en Supabase todavía.</p>
-          <p class="muted tiny">Igual podés entrar a <strong>En vivo</strong> para ver canales de Nuvia.</p>
         </div>
       </section>
 
@@ -76,18 +74,6 @@
         </div>
         <div id="search-results" class="poster-grid"></div>
         <p id="search-status" class="muted tiny center-text"></p>
-      </section>
-
-      <!-- EN VIVO -->
-      <section id="tab-live" class="tab-panel hidden">
-        <div class="chip-row">
-          <button class="chip active" data-live-src="nuvia">Nuvia</button>
-          <button class="chip" data-live-src="guia">Guía Nuvia</button>
-          <button class="chip" data-live-src="xtream">Xtream</button>
-        </div>
-        <div id="nuvia-genres" class="chip-row scroll-x"></div>
-        <p id="live-status" class="muted tiny"></p>
-        <div id="live-list" class="list-stack"></div>
       </section>
 
       <!-- CUENTA -->
@@ -115,7 +101,6 @@
     <nav class="bottom-nav glass">
       <button class="nav-btn active" data-tab="home">Inicio</button>
       <button class="nav-btn" data-tab="search">Buscar</button>
-      <button class="nav-btn" data-tab="live">En vivo</button>
       <button class="nav-btn" data-tab="account">Cuenta</button>
     </nav>
   </div>
