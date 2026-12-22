@@ -169,9 +169,11 @@
       ? appConfig.addons
       : [{ name: "Nuvia (integrado)", manifestUrl: NUVIA_BASE + "/manifest.json" }];
     list.forEach((a) => {
+      let host = "";
+      try { host = new URL(a.manifestUrl || "").host; } catch {}
       const el = document.createElement("div");
       el.className = "list-item";
-      el.innerHTML = `<div class="info"><div class="title">${esc(a.name || "Addon")}</div><div class="desc truncate">${esc(a.manifestUrl || "")}</div></div>`;
+      el.innerHTML = `<div class="info"><div class="title">${esc(a.name || "Addon")}</div><div class="desc truncate">${esc(host || "URL configurada")}</div></div>`;
       box.appendChild(el);
     });
   }
@@ -263,28 +265,39 @@
     return score;
   }
 
+  let lastAddonDiag = "";
   async function fetchAddonStreams(type, stremioId) {
     const addons = appConfig.addons.filter((a) => a.manifestUrl && !a.manifestUrl.includes("nuvia.jns.lol"));
+    const diag = [];
     const results = await Promise.all(
       addons.map(async (a) => {
+        const label = a.name || "Addon";
         try {
-          const base = a.manifestUrl.replace(/\/manifest\.json$/i, "").replace(/\/$/, "");
+          const raw = a.manifestUrl.trim();
+          const base = raw.split("?")[0].replace(/\/manifest\.json$/i, "").replace(/\/$/, "");
           const res = await fetch(`${base}/stream/${type}/${encodeURIComponent(stremioId)}.json`);
-          if (!res.ok) return [];
+          if (!res.ok) {
+            diag.push(`${label}: HTTP ${res.status}`);
+            return [];
+          }
           const json = await res.json();
-          return (json.streams || [])
+          const list = (json.streams || [])
             .filter((s) => s.url && /^https?:\/\//i.test(s.url))
             .map((s) => ({
-              addonName: a.name || "Addon",
+              addonName: label,
               title: (s.title || s.name || "").replace(/\n/g, " · ").slice(0, 80),
               info: (s.name || "").replace(/\n/g, " "),
               url: s.url
             }));
+          diag.push(`${label}: ${list.length}`);
+          return list;
         } catch {
+          diag.push(`${label}: bloqueado/CORS`);
           return [];
         }
       })
     );
+    lastAddonDiag = diag.join(" · ");
     return results.flat().sort((a, b) => scoreStream(b) - scoreStream(a));
   }
 
@@ -348,7 +361,7 @@
       $("detail-status").textContent = "No encontramos streams HTTPS en tus addons.";
       return;
     }
-    $("detail-status").textContent = `${streams.length} fuentes (latino primero)`;
+    $("detail-status").textContent = `${streams.length} fuentes (latino primero)` + (lastAddonDiag ? ` — ${lastAddonDiag}` : "");
     streams.slice(0, 25).forEach((s) => {
       const isMkv = s.url.toLowerCase().includes(".mkv");
       const row = document.createElement("div");
@@ -403,8 +416,8 @@
         row.onclick = () => playNuviaChannel(m.id, m.name);
         $("live-list").appendChild(row);
       });
-    } catch {
-      $("live-status").textContent = "No se pudo cargar Nuvia.";
+    } catch (e) {
+      $("live-status").textContent = "No se pudo cargar Nuvia desde el navegador (" + (e && e.message ? e.message : "CORS/red") + "). En Android nativo sí carga directo.";
     }
   }
 
@@ -450,6 +463,18 @@
     }
   }
 
+  function buildVlcHref(url) {
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+    const isAndroid = /Android/i.test(navigator.userAgent);
+    const scheme = /^https:/i.test(url) ? "https" : "http";
+    const bareUrl = url.replace(/^https?:\/\//i, "");
+    return isIOS
+      ? `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(url)}`
+      : isAndroid
+        ? `intent://${bareUrl}#Intent;scheme=${scheme};type=video/*;package=org.videolan.vlc;end`
+        : `vlc://${bareUrl}`;
+  }
+
   function renderXtreamInfo() {
     $("live-list").innerHTML = "";
     const servers = appConfig.xtream_servers || [];
@@ -457,11 +482,21 @@
       $("live-status").textContent = "No cargaste servidores Xtream en Supabase todavía.";
       return;
     }
-    $("live-status").textContent = "Nota: si el servidor es http:// (sin s), Safari bloquea reproducirlo dentro de HTTPS. Usá Abrir en VLC.";
+    $("live-status").textContent = "Por seguridad no se muestran contraseñas. Tocá Abrir M3U para cargar la lista en VLC.";
     servers.forEach((srv) => {
+      const rawUrl = (srv.server || "").trim();
+      let host = rawUrl;
+      let user = (srv.user || "").trim();
+      try {
+        const u = new URL(rawUrl);
+        host = u.host;
+        if (!user) user = u.searchParams.get("username") || "";
+      } catch {}
+      const isM3u = rawUrl.includes("get.php") || rawUrl.toLowerCase().includes(".m3u");
       const row = document.createElement("div");
       row.className = "list-item";
-      row.innerHTML = `<div class="info"><div class="title">${esc(srv.label || srv.server)}</div><div class="desc">${esc(srv.server)} · Usuario: ${esc(srv.user || "")}</div></div>`;
+      row.innerHTML = `<div class="info"><div class="title">${esc(srv.label || host)}</div><div class="desc truncate">${esc(host)}${user ? " · " + esc(user) : ""}</div></div>` +
+        (isM3u ? `<a class="btn primary small" href="${esc(buildVlcHref(rawUrl))}">Abrir M3U</a>` : "");
       $("live-list").appendChild(row);
     });
   }
@@ -470,7 +505,15 @@
     currentStreamUrl = url;
     $("player-modal").classList.remove("hidden");
     $("player-title").textContent = title;
-    $("player-vlc").href = "vlc://" + url;
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+    const isAndroid = /Android/i.test(navigator.userAgent);
+    const scheme = /^https:/i.test(url) ? "https" : "http";
+    const bareUrl = url.replace(/^https?:\/\//i, "");
+    $("player-vlc").href = isIOS
+      ? `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(url)}`
+      : isAndroid
+        ? `intent://${bareUrl}#Intent;scheme=${scheme};type=video/*;package=org.videolan.vlc;end`
+        : `vlc://${bareUrl}`;
     $("player-note").textContent = isMkv
       ? "Archivo MKV: si Safari no da audio/imagen, tocá Abrir en VLC."
       : "Si no carga en Safari, tocá Abrir en VLC.";
